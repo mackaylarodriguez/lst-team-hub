@@ -6998,3 +6998,39 @@ table.sitesLogisticsTable .sitesLogisticsActionCell{
   border:1px solid rgba(15,23,42,.06);
   background:rgba(248,250,252,.7);
 }
+
+.connectPage .tabs{flex-wrap:wrap; overflow:visible}
+.connectStatGrid{display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:16px}
+.connectStat{text-align:left; padding:14px 16px; cursor:pointer; border:1px solid var(--border)}
+.connectStat b{display:block; font-size:28px; letter-spacing:-.04em; margin-bottom:4px}
+.connectStat span{color:var(--muted); font-size:13px; font-weight:700}
+.connectHeading{font-size:16px; margin:0 0 8px}
+.connectToolbar{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px}
+.connectToolbar .input{max-width:320px}
+.connectForm{display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px; margin-bottom:14px}
+.connectTableWrap{overflow:auto}
+.connectRow{cursor:pointer}
+.connectRowActive td{background:var(--primarySoft)}
+.connectProfile{margin-top:16px; padding-top:16px; border-top:1px solid var(--border)}
+.connectFacts{display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px 16px; margin:0 0 12px}
+.connectFacts div{margin:0}
+.connectFacts dt{font-size:12px; color:var(--muted); font-weight:700}
+.connectFacts dd{margin:2px 0 0}
+.connectLabel{display:block; font-size:12px; font-weight:800; margin:8px 0}
+.connectTextarea{min-height:88px; width:100%; margin-bottom:8px}
+.connectEmail{display:flex; justify-content:space-between; gap:12px; align-items:center; padding:10px 0; border-top:1px solid var(--border)}
+.connectMatchLayout{display:grid; grid-template-columns:260px 1fr; gap:12px; align-items:start}
+.connectPick{display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:100%; text-align:left; margin-bottom:8px; padding:10px; border-radius:12px; border:1px solid var(--border); background:#fff; cursor:pointer}
+.connectPick span{color:var(--muted); font-size:12px}
+.connectPickActive{border-color:var(--primary); background:var(--primarySoft)}
+.connectSuggestion{margin-bottom:12px}
+.connectSuggestionTop{display:flex; justify-content:space-between; gap:12px; align-items:flex-start}
+.connectWindows{list-style:none; padding:0; margin:10px 0}
+.connectWindows li{display:flex; flex-wrap:wrap; gap:8px 16px; padding:8px 0; border-top:1px solid var(--border); font-weight:700}
+.connectActions{display:flex; flex-wrap:wrap; gap:8px}
+.connectHistory{margin:0; padding-left:18px}
+.connectHistory li{margin:6px 0}
+@media (max-width: 800px){
+  .connectMatchLayout{grid-template-columns:1fr}
+  .connectToolbar .input{max-width:none; width:100%}
+}

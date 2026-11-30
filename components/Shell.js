@@ -59,6 +59,17 @@ function SidebarIcon({ name }) {
     );
   }
 
+  if (name === "connect") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="7" cy="8" r="2.2" />
+        <circle cx="17" cy="8" r="2.2" />
+        <path d="M3.6 17.5c.5-2.2 2-3.4 3.4-3.4s2.9 1.2 3.4 3.4" />
+        <path d="M13.6 17.5c.5-2.2 2-3.4 3.4-3.4s2.9 1.2 3.4 3.4" />
+      </svg>
+    );
+  }
+
   if (name === "profile") {
     return (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -242,6 +253,9 @@ export default function Shell({ children }) {
       : null,
     canManageTrips
       ? { href: "/recruiting", label: "Recruiting", active: path === "/recruiting", icon: "recruiting" }
+      : null,
+    canManageTrips
+      ? { href: "/connect", label: "Connect Program", active: path === "/connect", icon: "connect" }
       : null,
     canViewTraining
       ? { href: "/training", label: "Training", active: path === "/training", icon: "training" }
