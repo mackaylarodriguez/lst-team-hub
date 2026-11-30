@@ -6999,6 +6999,13 @@ table.sitesLogisticsTable .sitesLogisticsActionCell{
   background:rgba(248,250,252,.7);
 }
 
+.connectHeader{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px}
+.connectHeader .h1{margin:0}
+.connectAddModal{width:min(440px, 100%); padding:18px}
+.connectAddHeader{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px}
+.connectAddHeader .connectHeading{margin:0}
+.connectChoice{display:flex; flex-direction:column; gap:10px}
+.connectChoice .btn{justify-content:flex-start; padding:14px 16px; font-size:15px}
 .connectPage .tabs{flex-wrap:wrap; overflow:visible}
 .connectStatGrid{display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:16px}
 .connectStat{text-align:left; padding:14px 16px; cursor:pointer; border:1px solid var(--border)}

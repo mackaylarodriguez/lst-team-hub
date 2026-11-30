@@ -8,11 +8,7 @@ import {
   addApplicant,
   confirmMatch,
   countAwaitingSuggestions,
-  createSeedState,
-  dismissInboxEmail,
-  importSignupEmail,
   loadConnectState,
-  openMatchFor,
   rejectSuggestion,
   saveConnectState,
   saveSuggestion,
@@ -95,8 +91,7 @@ export default function ConnectProgram() {
   const [selectedId, setSelectedId] = useState("");
   const [workerId, setWorkerId] = useState("");
   const [notes, setNotes] = useState("");
-  const [paste, setPaste] = useState("");
-  const [showForm, setShowForm] = useState(false);
+  const [addStep, setAddStep] = useState("");
   const [draft, setDraft] = useState(emptyDraft("worker"));
 
   useEffect(() => {
@@ -173,7 +168,6 @@ export default function ConnectProgram() {
     setTab(stat.tab);
     setQuery("");
     setSelectedId("");
-    setShowForm(false);
     if (stat.filter) setStatusFilter(stat.filter);
     if (stat.matchFilter) setMatchFilter(stat.matchFilter);
   }
@@ -188,15 +182,14 @@ export default function ConnectProgram() {
     return true;
   }
 
-  function onImport(raw, inboxId) {
-    const result = importSignupEmail(state, raw, actorName);
-    if (!applyResult(result, result.updated ? `Updated ${result.applicant.fullName}` : `Added ${result.applicant?.fullName || "applicant"}`)) return;
-    const next = inboxId ? dismissInboxEmail(result.state, inboxId) : result.state;
-    setState(next);
-    setPaste("");
-    setTab(result.applicant.applicantType === "worker" ? "workers" : "readers");
-    setStatusFilter("all");
-    setSelectedId(result.applicant.id);
+  function closeAdd() {
+    setAddStep("");
+    setDraft(emptyDraft("worker"));
+  }
+
+  function chooseAddType(applicantType) {
+    setDraft(emptyDraft(applicantType));
+    setAddStep(applicantType);
   }
 
   function onAdd(event) {
@@ -206,9 +199,10 @@ export default function ConnectProgram() {
       availability: [{ day: Number(draft.day), start: draft.start, end: draft.end }],
     });
     if (!applyResult(result, `Added ${result.applicant?.fullName || "applicant"}`)) return;
+    setTab(draft.applicantType === "worker" ? "workers" : "readers");
+    setStatusFilter("all");
     setSelectedId(result.applicant.id);
-    setShowForm(false);
-    setDraft(emptyDraft(draft.applicantType));
+    closeAdd();
   }
 
   function onConfirm(readerId) {
@@ -217,17 +211,18 @@ export default function ConnectProgram() {
     setTab("confirmed");
   }
 
+  const addTitle = addStep === "worker" ? "Add Connect Worker" : addStep === "reader" ? "Add Connect Reader" : "Add";
+
   return (
     <div className="connectPage">
-      <h1 className="h1" style={{ marginBottom: 6 }}>Connect Program</h1>
-      <p className="small" style={{ marginTop: 0, marginBottom: 16, maxWidth: 720 }}>
-        Match international workers with volunteer readers. Suggestions use overlapping local times.
-        A staff member confirms every match. These records are separate from trips, recruiting, and sites.
-      </p>
+      <div className="connectHeader">
+        <h1 className="h1">Connect Program</h1>
+        <button type="button" className="btn btnPrimary" onClick={() => setAddStep("choose")}>Add</button>
+      </div>
 
       <div className="tabs" style={{ marginBottom: 16 }}>
         {TABS.map(([id, label]) => (
-          <button key={id} type="button" className={tab === id ? "tab tabActive" : "tab"} onClick={() => { setTab(id); setSelectedId(""); setShowForm(false); }}>
+          <button key={id} type="button" className={tab === id ? "tab tabActive" : "tab"} onClick={() => { setTab(id); setSelectedId(""); }}>
             {label}
           </button>
         ))}
@@ -243,27 +238,6 @@ export default function ConnectProgram() {
               </button>
             ))}
           </div>
-          <section className="card pad">
-            <h2 className="connectHeading">New signup emails</h2>
-            <p className="small" style={{ marginTop: 0 }}>
-              Sample Neon survey notifications. Import adds the person to the worker or reader list. This is not your real inbox.
-            </p>
-            {state.inbox.length ? state.inbox.map((email) => (
-              <article key={email.id} className="connectEmail">
-                <div>
-                  <strong>{email.subject}</strong>
-                  <div className="small">{formatWhen(email.receivedAt)}</div>
-                </div>
-                <button type="button" className="btn btnPrimary" onClick={() => onImport(email.body, email.id)}>Import</button>
-              </article>
-            )) : <p className="small">No sample emails left. Reset the demo to see them again.</p>}
-            <label className="connectLabel" htmlFor="connect-paste">Paste a signup email</label>
-            <textarea id="connect-paste" className="input connectTextarea" value={paste} onChange={(event) => setPaste(event.target.value)} placeholder={"Full name: …\nEmail: …\nTime zone: America/Sao_Paulo\nAvailability: Tuesday 7:00 PM-9:00 PM"} />
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" className="btn btnPrimary" disabled={!paste.trim()} onClick={() => onImport(paste)}>Add from email</button>
-              <button type="button" className="btn" onClick={() => { setState(createSeedState()); setSelectedId(""); setWorkerId("worker-ana"); showToast("Sample Connect data reset", "success"); }}>Reset sample data</button>
-            </div>
-          </section>
         </>
       ) : null}
 
@@ -275,29 +249,7 @@ export default function ConnectProgram() {
               <option value="all">All statuses</option>
               {Object.entries(APPLICANT_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
-            <button type="button" className="btn btnPrimary" onClick={() => { setShowForm((current) => !current); setDraft(emptyDraft(pool)); }}>
-              {showForm ? "Close" : `Add ${pool}`}
-            </button>
           </div>
-          {showForm ? (
-            <form className="connectForm" onSubmit={onAdd}>
-              <input className="input" required placeholder="Full name" value={draft.fullName} onChange={(event) => setDraft({ ...draft, fullName: event.target.value })} />
-              <input className="input" required type="email" placeholder="Email" value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} />
-              <input className="input" placeholder="Country" value={draft.country} onChange={(event) => setDraft({ ...draft, country: event.target.value })} />
-              <input className="input" placeholder="City or region" value={draft.city} onChange={(event) => setDraft({ ...draft, city: event.target.value })} />
-              <input className="input" required placeholder="Time zone, e.g. America/Sao_Paulo" list="connect-zones" value={draft.timeZone} onChange={(event) => setDraft({ ...draft, timeZone: event.target.value })} />
-              <datalist id="connect-zones">
-                {["America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "America/Mexico_City", "America/Sao_Paulo", "America/Recife", "Europe/London", "Europe/Lisbon", "Europe/Rome", "Asia/Taipei"].map((zone) => <option key={zone} value={zone} />)}
-              </datalist>
-              <input className="input" placeholder="Preferred language" value={draft.preferredLanguage} onChange={(event) => setDraft({ ...draft, preferredLanguage: event.target.value })} />
-              <select className="input" value={draft.day} onChange={(event) => setDraft({ ...draft, day: event.target.value })} aria-label="Available day">
-                {DAY_OPTIONS.map((day, index) => <option key={day} value={index}>{day}</option>)}
-              </select>
-              <input className="input" type="time" value={draft.start} onChange={(event) => setDraft({ ...draft, start: event.target.value })} aria-label="Available from" />
-              <input className="input" type="time" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} aria-label="Available until" />
-              <button type="submit" className="btn btnPrimary">Save applicant</button>
-            </form>
-          ) : null}
           <div className="connectTableWrap">
             <table className="table">
               <thead>
@@ -456,6 +408,44 @@ export default function ConnectProgram() {
             </div>
           ) : null}
         </section>
+      ) : null}
+
+      {addStep ? (
+        <div className="appModalOverlay" role="dialog" aria-modal="true" aria-labelledby="connect-add-title" onClick={closeAdd}>
+          <div className="card connectAddModal" onClick={(event) => event.stopPropagation()}>
+            <div className="connectAddHeader">
+              <h2 id="connect-add-title" className="connectHeading">{addTitle}</h2>
+              <button type="button" className="btn" onClick={closeAdd}>Close</button>
+            </div>
+            {addStep === "choose" ? (
+              <div className="connectChoice">
+                <button type="button" className="btn" onClick={() => chooseAddType("worker")}>Add Connect Worker</button>
+                <button type="button" className="btn" onClick={() => chooseAddType("reader")}>Add Connect Reader</button>
+              </div>
+            ) : (
+              <form className="connectForm" onSubmit={onAdd}>
+                <input className="input" required placeholder="Full name" value={draft.fullName} onChange={(event) => setDraft({ ...draft, fullName: event.target.value })} />
+                <input className="input" required type="email" placeholder="Email" value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} />
+                <input className="input" placeholder="Country" value={draft.country} onChange={(event) => setDraft({ ...draft, country: event.target.value })} />
+                <input className="input" placeholder="City or region" value={draft.city} onChange={(event) => setDraft({ ...draft, city: event.target.value })} />
+                <input className="input" required placeholder="Time zone, e.g. America/Sao_Paulo" list="connect-zones" value={draft.timeZone} onChange={(event) => setDraft({ ...draft, timeZone: event.target.value })} />
+                <datalist id="connect-zones">
+                  {["America/Los_Angeles", "America/Chicago", "America/New_York", "America/Mexico_City", "America/Sao_Paulo", "Europe/London", "Europe/Rome", "Asia/Taipei"].map((zone) => <option key={zone} value={zone} />)}
+                </datalist>
+                <input className="input" placeholder="Preferred language" value={draft.preferredLanguage} onChange={(event) => setDraft({ ...draft, preferredLanguage: event.target.value })} />
+                <select className="input" value={draft.day} onChange={(event) => setDraft({ ...draft, day: event.target.value })} aria-label="Available day">
+                  {DAY_OPTIONS.map((day, index) => <option key={day} value={index}>{day}</option>)}
+                </select>
+                <input className="input" type="time" value={draft.start} onChange={(event) => setDraft({ ...draft, start: event.target.value })} aria-label="Available from" />
+                <input className="input" type="time" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} aria-label="Available until" />
+                <div className="connectActions">
+                  <button type="button" className="btn" onClick={() => setAddStep("choose")}>Back</button>
+                  <button type="submit" className="btn btnPrimary">Save</button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
       ) : null}
     </div>
   );
