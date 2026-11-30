@@ -20,7 +20,7 @@ import {
   updateApplicant,
   updateMatchStatus,
 } from "@/lib/connectStore";
-import { isManagerRole } from "@/lib/roles";
+import { isAdminRole } from "@/lib/roles";
 
 const TABS = [
   ["overview", "Overview"],
@@ -104,7 +104,7 @@ export default function ConnectProgram() {
     async function load() {
       const nextSession = await requireSession(router);
       if (cancelled || !nextSession) return;
-      if (!isManagerRole(nextSession.role)) {
+      if (!isAdminRole(nextSession.actualRole)) {
         router.replace("/trips");
         return;
       }

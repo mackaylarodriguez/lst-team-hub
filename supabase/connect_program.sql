@@ -125,7 +125,7 @@ begin
   loop
     execute format('drop policy if exists %I on public.%I', target || '_staff_all', target);
     execute format(
-      'create policy %I on public.%I for all to authenticated using ((select private.current_profile_role()) in (''admin'', ''staff'')) with check ((select private.current_profile_role()) in (''admin'', ''staff''))',
+      'create policy %I on public.%I for all to authenticated using ((select private.current_profile_role()) = ''admin'') with check ((select private.current_profile_role()) = ''admin'')',
       target || '_staff_all',
       target
     );
