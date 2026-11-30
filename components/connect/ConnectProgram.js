@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import Spinner from "@/components/Spinner";
 import { showToast } from "@/components/Toast";
@@ -7,7 +7,6 @@ import { formatAvailability, isValidTimeZone } from "@/lib/connectMatch";
 import {
   addApplicant,
   confirmMatch,
-  countAwaitingSuggestions,
   loadConnectState,
   rejectSuggestion,
   saveConnectState,
@@ -18,11 +17,10 @@ import {
 } from "@/lib/connectStore";
 import { isAdminRole } from "@/lib/roles";
 
-const TABS = [
-  ["overview", "Overview"],
+const VIEWS = [
+  ["pending", "Pending"],
   ["workers", "Workers"],
   ["readers", "Readers"],
-  ["matching", "Matching"],
   ["confirmed", "Confirmed"],
 ];
 
@@ -78,18 +76,116 @@ function emptyDraft(applicantType) {
   };
 }
 
+function pendingCards(state) {
+  const waiting = state.applicants.filter((item) => (
+    item.applicantType === "worker" && (item.status === "awaiting_match" || item.status === "new")
+  ));
+  const cards = [];
+  for (const worker of waiting) {
+    for (const row of suggestionRows(state, worker.id)) {
+      if (row.openMatch || row.decision === "saved") continue;
+      cards.push({ worker, ...row });
+    }
+  }
+  cards.sort((a, b) => b.score - a.score || a.worker.fullName.localeCompare(b.worker.fullName));
+  return cards;
+}
+
+function SwipeCard({ card, onPass, onConfirm }) {
+  const [x, setX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const startX = useRef(null);
+  const xRef = useRef(0);
+  const decided = useRef(false);
+  const slot = card.windows[0];
+
+  function finish(direction) {
+    if (decided.current) return;
+    decided.current = true;
+    setDragging(false);
+    const next = direction === "confirm" ? 560 : -560;
+    xRef.current = next;
+    setX(next);
+    setTimeout(() => {
+      if (direction === "confirm") onConfirm();
+      else onPass();
+    }, 180);
+  }
+
+  function onPointerDown(event) {
+    if (decided.current) return;
+    startX.current = event.clientX;
+    setDragging(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function onPointerMove(event) {
+    if (startX.current == null || decided.current) return;
+    const next = event.clientX - startX.current;
+    xRef.current = next;
+    setX(next);
+  }
+
+  function onPointerUp() {
+    if (startX.current == null || decided.current) return;
+    const delta = xRef.current;
+    startX.current = null;
+    if (delta > 110) finish("confirm");
+    else if (delta < -110) finish("pass");
+    else {
+      setDragging(false);
+      setX(0);
+    }
+  }
+
+  const lean = x > 40 ? "connectCardYes" : x < -40 ? "connectCardNo" : "";
+
+  return (
+    <article
+      className={`connectCard ${lean}`}
+      style={{
+        transform: `translateX(${x}px) rotate(${x / 22}deg)`,
+        transition: dragging ? "none" : "transform .2s ease",
+      }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+    >
+      <div className="connectStamp connectStampYes" style={{ opacity: Math.min(1, Math.max(0, x / 120)) }}>Confirm</div>
+      <div className="connectStamp connectStampNo" style={{ opacity: Math.min(1, Math.max(0, -x / 120)) }}>Pass</div>
+      <div className="connectCardTop">
+        <span>{card.score}% match</span>
+        <span>{card.weeklyMinutes} min overlap</span>
+      </div>
+      <div className="connectPair">
+        <div>
+          <div className="small">Worker</div>
+          <strong>{card.worker.fullName}</strong>
+          <div>{locationOf(card.worker)}</div>
+          <div className="connectWhen">{slot ? slot.workerLabel : formatAvailability(card.worker.availability)}</div>
+        </div>
+        <div>
+          <div className="small">Reader</div>
+          <strong>{card.reader.fullName}</strong>
+          <div>{locationOf(card.reader)}</div>
+          <div className="connectWhen">{slot ? slot.readerLabel : formatAvailability(card.reader.availability)}</div>
+        </div>
+      </div>
+      <p className="connectWhy">{card.reasons[0]}</p>
+    </article>
+  );
+}
+
 export default function ConnectProgram() {
   const router = useRouter();
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
   const [ready, setReady] = useState(false);
   const [state, setState] = useState(null);
-  const [tab, setTab] = useState("overview");
+  const [view, setView] = useState("pending");
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [matchFilter, setMatchFilter] = useState("all");
   const [selectedId, setSelectedId] = useState("");
-  const [workerId, setWorkerId] = useState("");
   const [notes, setNotes] = useState("");
   const [addStep, setAddStep] = useState("");
   const [draft, setDraft] = useState(emptyDraft("worker"));
@@ -103,11 +199,8 @@ export default function ConnectProgram() {
         router.replace("/trips");
         return;
       }
-      const nextState = loadConnectState();
-      const firstWorker = nextState.applicants.find((item) => item.applicantType === "worker" && item.status === "awaiting_match");
       setSession(nextSession);
-      setState(nextState);
-      setWorkerId(firstWorker?.id || "");
+      setState(loadConnectState());
       setReady(true);
       setLoading(false);
     }
@@ -126,19 +219,10 @@ export default function ConnectProgram() {
     setNotes(selected?.staffNotes || "");
   }, [selected]);
 
-  const stats = useMemo(() => {
-    if (!state) return [];
-    const people = (type) => state.applicants.filter((item) => item.applicantType === type && item.status !== "inactive");
-    const waiting = (type) => people(type).filter((item) => item.status === "awaiting_match" || item.status === "new");
-    return [
-      { label: "Workers applying", value: people("worker").length, tab: "workers", filter: "all" },
-      { label: "Readers applying", value: people("reader").length, tab: "readers", filter: "all" },
-      { label: "Workers awaiting a match", value: waiting("worker").length, tab: "workers", filter: "awaiting_match" },
-      { label: "Readers awaiting a match", value: waiting("reader").length, tab: "readers", filter: "awaiting_match" },
-      { label: "Suggestions to review", value: countAwaitingSuggestions(state), tab: "matching" },
-      { label: "Confirmed matches", value: state.matches.filter((item) => item.status !== "discontinued").length, tab: "confirmed", matchFilter: "all" },
-      { label: "Active connections", value: state.matches.filter((item) => item.status === "active").length, tab: "confirmed", matchFilter: "active" },
-    ];
+  const deck = useMemo(() => (state ? pendingCards(state) : []), [state]);
+  const savedCount = useMemo(() => {
+    if (!state) return 0;
+    return state.decisions.filter((item) => item.status === "saved").length;
   }, [state]);
 
   if (loading || !state) {
@@ -150,27 +234,15 @@ export default function ConnectProgram() {
     );
   }
 
-  const actorName = session?.name || "Staff";
-  const pool = tab === "workers" || tab === "readers" ? tab.slice(0, -1) : "";
+  const actorName = session?.name || "Admin";
+  const pool = view === "workers" || view === "readers" ? view.slice(0, -1) : "";
   const visiblePeople = state.applicants.filter((item) => {
     if (pool && item.applicantType !== pool) return false;
-    if (statusFilter !== "all" && item.status !== statusFilter && !(statusFilter === "awaiting_match" && item.status === "new")) return false;
     const haystack = `${item.fullName} ${item.email} ${item.city} ${item.country} ${item.preferredLanguage}`.toLowerCase();
     return haystack.includes(query.trim().toLowerCase());
   });
-  const waitingWorkers = state.applicants.filter((item) => item.applicantType === "worker" && (item.status === "awaiting_match" || item.status === "new"));
-  const activeWorkerId = waitingWorkers.some((item) => item.id === workerId) ? workerId : (waitingWorkers[0]?.id || "");
-  const activeWorker = state.applicants.find((item) => item.id === activeWorkerId) || null;
-  const suggestions = activeWorker ? suggestionRows(state, activeWorker.id) : [];
-  const visibleMatches = state.matches.filter((item) => matchFilter === "all" || item.status === matchFilter);
-
-  function openStat(stat) {
-    setTab(stat.tab);
-    setQuery("");
-    setSelectedId("");
-    if (stat.filter) setStatusFilter(stat.filter);
-    if (stat.matchFilter) setMatchFilter(stat.matchFilter);
-  }
+  const current = deck[0] || null;
+  const addTitle = addStep === "worker" ? "Add Connect Worker" : addStep === "reader" ? "Add Connect Reader" : "Add";
 
   function applyResult(result, success) {
     if (result.error) {
@@ -187,11 +259,6 @@ export default function ConnectProgram() {
     setDraft(emptyDraft("worker"));
   }
 
-  function chooseAddType(applicantType) {
-    setDraft(emptyDraft(applicantType));
-    setAddStep(applicantType);
-  }
-
   function onAdd(event) {
     event.preventDefault();
     const result = addApplicant(state, {
@@ -199,64 +266,83 @@ export default function ConnectProgram() {
       availability: [{ day: Number(draft.day), start: draft.start, end: draft.end }],
     });
     if (!applyResult(result, `Added ${result.applicant?.fullName || "applicant"}`)) return;
-    setTab(draft.applicantType === "worker" ? "workers" : "readers");
-    setStatusFilter("all");
+    setView(draft.applicantType === "worker" ? "workers" : "readers");
     setSelectedId(result.applicant.id);
     closeAdd();
   }
 
-  function onConfirm(readerId) {
-    const result = confirmMatch(state, activeWorkerId, readerId, actorName);
-    if (!applyResult(result, "Match confirmed")) return;
-    setTab("confirmed");
+  function passCurrent() {
+    if (!current) return;
+    setState(rejectSuggestion(state, current.worker.id, current.reader.id));
   }
 
-  const addTitle = addStep === "worker" ? "Add Connect Worker" : addStep === "reader" ? "Add Connect Reader" : "Add";
+  function confirmCurrent() {
+    if (!current) return;
+    applyResult(confirmMatch(state, current.worker.id, current.reader.id, actorName), "Match confirmed");
+  }
+
+  function saveCurrent() {
+    if (!current) return;
+    setState(saveSuggestion(state, current.worker.id, current.reader.id));
+    showToast("Saved for later", "success");
+  }
 
   return (
     <div className="connectPage">
       <div className="connectHeader">
-        <h1 className="h1">Connect Program</h1>
+        <div>
+          <h1 className="h1">Connect</h1>
+          <p className="small" style={{ margin: "4px 0 0" }}>{deck.length} pending {deck.length === 1 ? "match" : "matches"}</p>
+        </div>
         <button type="button" className="btn btnPrimary" onClick={() => setAddStep("choose")}>Add</button>
       </div>
 
-      <div className="tabs" style={{ marginBottom: 16 }}>
-        {TABS.map(([id, label]) => (
-          <button key={id} type="button" className={tab === id ? "tab tabActive" : "tab"} onClick={() => { setTab(id); setSelectedId(""); }}>
-            {label}
+      <div className="tabs connectQuietTabs">
+        {VIEWS.map(([id, label]) => (
+          <button key={id} type="button" className={view === id ? "tab tabActive" : "tab"} onClick={() => { setView(id); setSelectedId(""); setQuery(""); }}>
+            {label}{id === "pending" ? ` ${deck.length}` : ""}
           </button>
         ))}
       </div>
 
-      {tab === "overview" ? (
-        <>
-          <div className="connectStatGrid">
-            {stats.map((stat) => (
-              <button key={stat.label} type="button" className="card connectStat" onClick={() => openStat(stat)}>
-                <b>{stat.value}</b>
-                <span>{stat.label}</span>
-              </button>
-            ))}
-          </div>
-        </>
+      {view === "pending" ? (
+        <section className="connectStage">
+          {current ? (
+            <>
+              <div className="connectDeck">
+                {deck[1] ? <div className="connectCard connectCardBack" aria-hidden="true" /> : null}
+                <SwipeCard
+                  key={`${current.worker.id}-${current.reader.id}`}
+                  card={current}
+                  onPass={passCurrent}
+                  onConfirm={confirmCurrent}
+                />
+              </div>
+              <div className="connectSwipeActions">
+                <button type="button" className="connectRound connectRoundNo" onClick={passCurrent} aria-label="Pass">Pass</button>
+                <button type="button" className="btn" onClick={saveCurrent}>Save</button>
+                <button type="button" className="connectRound connectRoundYes" onClick={confirmCurrent} aria-label="Confirm match">Confirm</button>
+              </div>
+              <p className="small connectHint">Swipe left to pass, right to confirm. {savedCount ? `${savedCount} saved for later.` : "Nothing is official until you confirm."}</p>
+            </>
+          ) : (
+            <div className="card pad connectEmpty">
+              <h2 className="connectHeading">No pending matches</h2>
+              <p className="small" style={{ marginBottom: 0 }}>New suggestions show up here when a worker and a reader share a time.</p>
+            </div>
+          )}
+        </section>
       ) : null}
 
       {pool ? (
         <section className="card pad">
-          <div className="connectToolbar">
-            <input className="input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, email, city, or language" aria-label="Search applicants" />
-            <select className="input" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by status">
-              <option value="all">All statuses</option>
-              {Object.entries(APPLICANT_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </div>
+          <input className="input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, city, or language" aria-label="Search applicants" />
           <div className="connectTableWrap">
             <table className="table">
               <thead>
                 <tr>
                   <th>Name</th>
                   <th>Location</th>
-                  <th>Language</th>
                   <th>Availability</th>
                   <th>Status</th>
                 </tr>
@@ -266,30 +352,20 @@ export default function ConnectProgram() {
                   <tr key={person.id} className={person.id === selectedId ? "connectRowActive" : "connectRow"} onClick={() => setSelectedId(person.id)}>
                     <td>{person.fullName}</td>
                     <td>{locationOf(person)}</td>
-                    <td>{person.preferredLanguage}</td>
                     <td>{formatAvailability(person.availability)}</td>
                     <td><span className={statusClass(person.status)}>{APPLICANT_STATUS[person.status]}</span></td>
                   </tr>
                 ))}
-                {!visiblePeople.length ? <tr><td colSpan={5}>No applicants match this search.</td></tr> : null}
+                {!visiblePeople.length ? <tr><td colSpan={4}>No one matches that search.</td></tr> : null}
               </tbody>
             </table>
           </div>
           {selected && selected.applicantType === pool ? (
             <article className="connectProfile">
               <h2 className="connectHeading">{selected.fullName}</h2>
-              <dl className="connectFacts">
-                <div><dt>Email</dt><dd>{selected.email}</dd></div>
-                <div><dt>Location</dt><dd>{locationOf(selected)}</dd></div>
-                <div><dt>Time zone</dt><dd>{selected.timeZone}{isValidTimeZone(selected.timeZone) ? "" : " — needs a standard time zone name"}</dd></div>
-                <div><dt>Language</dt><dd>{selected.preferredLanguage}</dd></div>
-                <div><dt>Availability</dt><dd>{formatAvailability(selected.availability)} local time</dd></div>
-                <div><dt>Frequency</dt><dd>{selected.meetingFrequency}</dd></div>
-                <div><dt>Duration</dt><dd>{selected.durationMinutes} minutes</dd></div>
-                <div><dt>Submitted</dt><dd>{formatWhen(selected.submittedAt)}</dd></div>
-                <div><dt>Scheduling notes</dt><dd>{selected.schedulingNotes || "None"}</dd></div>
-                <div><dt>Source</dt><dd>{selected.source === "email" ? "Signup email" : selected.source === "manual" ? "Added by staff" : "Sample record"}</dd></div>
-              </dl>
+              <p className="small" style={{ marginTop: 0 }}>
+                {selected.email} · {selected.timeZone}{isValidTimeZone(selected.timeZone) ? "" : " needs a standard time zone"} · {selected.preferredLanguage} · {selected.meetingFrequency} · {selected.durationMinutes} min
+              </p>
               <label className="connectLabel" htmlFor="connect-notes">Staff notes</label>
               <textarea id="connect-notes" className="input connectTextarea" value={notes} onChange={(event) => setNotes(event.target.value)} />
               <button type="button" className="btn" onClick={() => { setState(updateApplicant(state, selected.id, { staffNotes: notes })); showToast("Notes saved", "success"); }}>Save notes</button>
@@ -298,115 +374,37 @@ export default function ConnectProgram() {
         </section>
       ) : null}
 
-      {tab === "matching" ? (
-        <div className="connectMatchLayout">
-          <aside className="card pad">
-            <h2 className="connectHeading">Workers waiting</h2>
-            {waitingWorkers.map((worker) => (
-              <button key={worker.id} type="button" className={worker.id === activeWorkerId ? "connectPick connectPickActive" : "connectPick"} onClick={() => setWorkerId(worker.id)}>
-                <strong>{worker.fullName}</strong>
-                <span>{locationOf(worker)}</span>
-                <span>{formatAvailability(worker.availability)}</span>
-              </button>
-            ))}
-            {!waitingWorkers.length ? <p className="small">Everyone waiting already has a match.</p> : null}
-          </aside>
-          <section className="connectSuggestions">
-            {activeWorker ? (
-              <div className="card pad" style={{ marginBottom: 12 }}>
-                <h2 className="connectHeading">{activeWorker.fullName}</h2>
-                <p className="small" style={{ margin: 0 }}>
-                  {locationOf(activeWorker)} · {activeWorker.timeZone} · {activeWorker.preferredLanguage} · {activeWorker.meetingFrequency} · {activeWorker.durationMinutes} min
-                </p>
-              </div>
-            ) : null}
-            {suggestions.map((row) => (
-              <article key={row.reader.id} className="card pad connectSuggestion">
-                <div className="connectSuggestionTop">
-                  <div>
-                    <h3 className="connectHeading">{row.reader.fullName} · {row.score}%</h3>
-                    <p className="small" style={{ margin: 0 }}>{locationOf(row.reader)} · {row.reader.timeZone}</p>
-                  </div>
-                  <span className={statusClass(row.decision)}>{row.decision === "saved" ? "Saved" : "Suggested"}</span>
-                </div>
-                {row.windows.length ? (
-                  <ul className="connectWindows">
-                    {row.windows.map((window) => (
-                      <li key={`${window.workerLabel}-${window.readerLabel}`}>
-                        <span>{activeWorker.fullName.split(" ")[0]}: {window.workerLabel}</span>
-                        <span>{row.reader.fullName.split(" ")[0]}: {window.readerLabel}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : <p className="small">No shared time.</p>}
-                <p className="small">{row.reasons.join(" ")}</p>
-                {row.openMatch ? <p className="small">Already in an open connection, so this pair cannot be confirmed.</p> : null}
-                <div className="connectActions">
-                  <button type="button" className="btn btnPrimary" disabled={Boolean(row.openMatch) || !row.windows.length} onClick={() => onConfirm(row.reader.id)}>Confirm match</button>
-                  <button type="button" className="btn" onClick={() => setState(saveSuggestion(state, activeWorkerId, row.reader.id))}>Save for later</button>
-                  <button type="button" className="btn btnDanger" onClick={() => setState(rejectSuggestion(state, activeWorkerId, row.reader.id))}>Not a fit</button>
-                </div>
-              </article>
-            ))}
-            {activeWorker && !suggestions.length ? <div className="card pad">No readers have a usable time overlap with {activeWorker.fullName}.</div> : null}
-          </section>
-        </div>
-      ) : null}
-
-      {tab === "confirmed" ? (
+      {view === "confirmed" ? (
         <section className="card pad">
-          <div className="connectToolbar">
-            <select className="input" value={matchFilter} onChange={(event) => setMatchFilter(event.target.value)} aria-label="Filter matches">
-              <option value="all">All matches</option>
-              {Object.entries(MATCH_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </div>
           <div className="connectTableWrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>Worker</th>
-                  <th>Reader</th>
-                  <th>Meeting time</th>
-                  <th>Approved</th>
+                  <th>Pair</th>
+                  <th>Time</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {visibleMatches.map((match) => {
+                {state.matches.map((match) => {
                   const worker = state.applicants.find((item) => item.id === match.workerId);
                   const reader = state.applicants.find((item) => item.id === match.readerId);
                   return (
-                    <tr key={match.id} className={match.id === selectedId ? "connectRowActive" : undefined} onClick={() => setSelectedId(match.id)}>
-                      <td>{worker?.fullName}<div className="small">{worker ? locationOf(worker) : ""}</div></td>
-                      <td>{reader?.fullName}<div className="small">{reader ? locationOf(reader) : ""}</div></td>
+                    <tr key={match.id}>
+                      <td>{worker?.fullName}<div className="small">{reader?.fullName}</div></td>
+                      <td>{match.workerLocalLabel}<div className="small">{match.readerLocalLabel}</div></td>
                       <td>
-                        {worker?.fullName.split(" ")[0]}: {match.workerLocalLabel}
-                        <div className="small">{reader?.fullName.split(" ")[0]}: {match.readerLocalLabel} · {match.meetingFrequency}</div>
-                      </td>
-                      <td>{formatWhen(match.approvedAt)}<div className="small">{match.approvedBy}</div></td>
-                      <td>
-                        <select className="input" value={match.status} aria-label={`Status for ${worker?.fullName || "match"}`} onClick={(event) => event.stopPropagation()} onChange={(event) => setState(updateMatchStatus(state, match.id, event.target.value, actorName))}>
+                        <select className="input" value={match.status} aria-label={`Status for ${worker?.fullName || "match"}`} onChange={(event) => setState(updateMatchStatus(state, match.id, event.target.value, actorName))}>
                           {Object.entries(MATCH_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                         </select>
                       </td>
                     </tr>
                   );
                 })}
-                {!visibleMatches.length ? <tr><td colSpan={5}>No matches in this view.</td></tr> : null}
+                {!state.matches.length ? <tr><td colSpan={3}>No confirmed matches yet.</td></tr> : null}
               </tbody>
             </table>
           </div>
-          {state.events.filter((event) => event.matchId === selectedId).length ? (
-            <div className="connectProfile">
-              <h2 className="connectHeading">History</h2>
-              <ul className="connectHistory">
-                {state.events.filter((event) => event.matchId === selectedId).map((event) => (
-                  <li key={event.id}><strong>{event.action}</strong> · {event.actorName} · {formatWhen(event.at)}{event.note ? ` · ${event.note}` : ""}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
         </section>
       ) : null}
 
@@ -419,20 +417,20 @@ export default function ConnectProgram() {
             </div>
             {addStep === "choose" ? (
               <div className="connectChoice">
-                <button type="button" className="btn" onClick={() => chooseAddType("worker")}>Add Connect Worker</button>
-                <button type="button" className="btn" onClick={() => chooseAddType("reader")}>Add Connect Reader</button>
+                <button type="button" className="btn" onClick={() => { setDraft(emptyDraft("worker")); setAddStep("worker"); }}>Add Connect Worker</button>
+                <button type="button" className="btn" onClick={() => { setDraft(emptyDraft("reader")); setAddStep("reader"); }}>Add Connect Reader</button>
               </div>
             ) : (
               <form className="connectForm" onSubmit={onAdd}>
                 <input className="input" required placeholder="Full name" value={draft.fullName} onChange={(event) => setDraft({ ...draft, fullName: event.target.value })} />
                 <input className="input" required type="email" placeholder="Email" value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} />
                 <input className="input" placeholder="Country" value={draft.country} onChange={(event) => setDraft({ ...draft, country: event.target.value })} />
-                <input className="input" placeholder="City or region" value={draft.city} onChange={(event) => setDraft({ ...draft, city: event.target.value })} />
+                <input className="input" placeholder="City" value={draft.city} onChange={(event) => setDraft({ ...draft, city: event.target.value })} />
                 <input className="input" required placeholder="Time zone, e.g. America/Sao_Paulo" list="connect-zones" value={draft.timeZone} onChange={(event) => setDraft({ ...draft, timeZone: event.target.value })} />
                 <datalist id="connect-zones">
                   {["America/Los_Angeles", "America/Chicago", "America/New_York", "America/Mexico_City", "America/Sao_Paulo", "Europe/London", "Europe/Rome", "Asia/Taipei"].map((zone) => <option key={zone} value={zone} />)}
                 </datalist>
-                <input className="input" placeholder="Preferred language" value={draft.preferredLanguage} onChange={(event) => setDraft({ ...draft, preferredLanguage: event.target.value })} />
+                <input className="input" placeholder="Language" value={draft.preferredLanguage} onChange={(event) => setDraft({ ...draft, preferredLanguage: event.target.value })} />
                 <select className="input" value={draft.day} onChange={(event) => setDraft({ ...draft, day: event.target.value })} aria-label="Available day">
                   {DAY_OPTIONS.map((day, index) => <option key={day} value={index}>{day}</option>)}
                 </select>
