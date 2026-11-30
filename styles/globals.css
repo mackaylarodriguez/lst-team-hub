@@ -7002,7 +7002,13 @@ table.sitesLogisticsTable .sitesLogisticsActionCell{
 .connectPage{max-width:640px}
 .connectHeader{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px}
 .connectHeader .h1{margin:0}
-.connectAddModal{width:min(440px, 100%); padding:18px}
+.connectAddModal{width:min(520px, 100%); max-height:min(86vh, 760px); overflow:auto; padding:18px}
+.connectFormStack{display:flex; flex-direction:column; gap:8px}
+.connectFormStack .input{width:100%}
+.connectNameRow{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+.connectDays{display:flex; flex-wrap:wrap; gap:8px}
+.connectDay{border:1px solid var(--border); background:#fff; border-radius:999px; padding:8px 12px; font-weight:700; cursor:pointer}
+.connectDayOn{background:var(--primary); border-color:var(--primary); color:#fff}
 .connectAddHeader{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px}
 .connectAddHeader .connectHeading{margin:0}
 .connectChoice{display:flex; flex-direction:column; gap:10px}

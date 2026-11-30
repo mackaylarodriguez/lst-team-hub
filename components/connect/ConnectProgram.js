@@ -3,7 +3,7 @@ import { useRouter } from "next/router";
 import Spinner from "@/components/Spinner";
 import { showToast } from "@/components/Toast";
 import { requireSession } from "@/lib/auth";
-import { formatAvailability, isValidTimeZone } from "@/lib/connectMatch";
+import { formatAvailability, formatDayList, isValidTimeZone } from "@/lib/connectMatch";
 import {
   addApplicant,
   confirmMatch,
@@ -73,7 +73,20 @@ function emptyDraft(applicantType) {
     day: "2",
     start: "18:00",
     end: "20:00",
+    firstName: "",
+    lastName: "",
+    gender: "",
+    alternateContact: "",
+    nationality: "",
+    lstExperience: "",
+    englishSample: "",
+    availableDays: [],
   };
+}
+
+function availabilityLabel(person) {
+  if (person?.availableDays?.length) return formatDayList(person.availableDays);
+  return formatAvailability(person?.availability);
 }
 
 function pendingCards(state) {
@@ -156,20 +169,20 @@ function SwipeCard({ card, onPass, onConfirm }) {
       <div className="connectStamp connectStampNo" style={{ opacity: Math.min(1, Math.max(0, -x / 120)) }}>Pass</div>
       <div className="connectCardTop">
         <span>{card.score}% match</span>
-        <span>{card.weeklyMinutes} min overlap</span>
+        <span>{card.weeklyMinutes ? `${card.weeklyMinutes} min overlap` : `${(card.sharedDays || []).length} shared ${(card.sharedDays || []).length === 1 ? "day" : "days"}`}</span>
       </div>
       <div className="connectPair">
         <div>
           <div className="small">Worker</div>
           <strong>{card.worker.fullName}</strong>
           <div>{locationOf(card.worker)}</div>
-          <div className="connectWhen">{slot ? slot.workerLabel : formatAvailability(card.worker.availability)}</div>
+          <div className="connectWhen">{slot ? slot.workerLabel : availabilityLabel(card.worker)}</div>
         </div>
         <div>
           <div className="small">Reader</div>
           <strong>{card.reader.fullName}</strong>
           <div>{locationOf(card.reader)}</div>
-          <div className="connectWhen">{slot ? slot.readerLabel : formatAvailability(card.reader.availability)}</div>
+          <div className="connectWhen">{slot ? slot.readerLabel : formatDayList(card.sharedDays) || availabilityLabel(card.reader)}</div>
         </div>
       </div>
       <p className="connectWhy">{card.reasons[0]}</p>
@@ -261,7 +274,8 @@ export default function ConnectProgram() {
 
   function onAdd(event) {
     event.preventDefault();
-    const result = addApplicant(state, {
+    const isReader = draft.applicantType === "reader";
+    const result = addApplicant(state, isReader ? draft : {
       ...draft,
       availability: [{ day: Number(draft.day), start: draft.start, end: draft.end }],
     });
@@ -352,7 +366,7 @@ export default function ConnectProgram() {
                   <tr key={person.id} className={person.id === selectedId ? "connectRowActive" : "connectRow"} onClick={() => setSelectedId(person.id)}>
                     <td>{person.fullName}</td>
                     <td>{locationOf(person)}</td>
-                    <td>{formatAvailability(person.availability)}</td>
+                    <td>{availabilityLabel(person)}</td>
                     <td><span className={statusClass(person.status)}>{APPLICANT_STATUS[person.status]}</span></td>
                   </tr>
                 ))}
@@ -363,9 +377,19 @@ export default function ConnectProgram() {
           {selected && selected.applicantType === pool ? (
             <article className="connectProfile">
               <h2 className="connectHeading">{selected.fullName}</h2>
-              <p className="small" style={{ marginTop: 0 }}>
-                {selected.email} · {selected.timeZone}{isValidTimeZone(selected.timeZone) ? "" : " needs a standard time zone"} · {selected.preferredLanguage} · {selected.meetingFrequency} · {selected.durationMinutes} min
-              </p>
+              {selected.applicantType === "reader" ? (
+                <div className="small" style={{ marginTop: 0, display: "grid", gap: 6 }}>
+                  <div>{selected.email} · {selected.gender} · {selected.nationality}</div>
+                  <div>{locationOf(selected)} · {availabilityLabel(selected)}</div>
+                  <div>{selected.alternateContact}</div>
+                  {selected.lstExperience ? <div>LST experience: {selected.lstExperience}</div> : null}
+                  {selected.englishSample ? <div>English sample: {selected.englishSample}</div> : null}
+                </div>
+              ) : (
+                <p className="small" style={{ marginTop: 0 }}>
+                  {selected.email} · {selected.timeZone}{isValidTimeZone(selected.timeZone) ? "" : " needs a standard time zone"} · {selected.preferredLanguage} · {availabilityLabel(selected)}
+                </p>
+              )}
               <label className="connectLabel" htmlFor="connect-notes">Staff notes</label>
               <textarea id="connect-notes" className="input connectTextarea" value={notes} onChange={(event) => setNotes(event.target.value)} />
               <button type="button" className="btn" onClick={() => { setState(updateApplicant(state, selected.id, { staffNotes: notes })); showToast("Notes saved", "success"); }}>Save notes</button>
@@ -420,6 +444,42 @@ export default function ConnectProgram() {
                 <button type="button" className="btn" onClick={() => { setDraft(emptyDraft("worker")); setAddStep("worker"); }}>Add Connect Worker</button>
                 <button type="button" className="btn" onClick={() => { setDraft(emptyDraft("reader")); setAddStep("reader"); }}>Add Connect Reader</button>
               </div>
+            ) : draft.applicantType === "reader" ? (
+              <form className="connectFormStack" onSubmit={onAdd}>
+                <div className="connectNameRow">
+                  <input className="input" required placeholder="First name" value={draft.firstName} onChange={(event) => setDraft({ ...draft, firstName: event.target.value })} />
+                  <input className="input" required placeholder="Last name" value={draft.lastName} onChange={(event) => setDraft({ ...draft, lastName: event.target.value })} />
+                </div>
+                <select className="input" required value={draft.gender} onChange={(event) => setDraft({ ...draft, gender: event.target.value })} aria-label="Gender">
+                  <option value="">Gender</option>
+                  <option>Female</option>
+                  <option>Male</option>
+                </select>
+                <input className="input" required type="email" placeholder="Email" value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} />
+                <textarea className="input connectTextarea" required placeholder='Second contact, for example: "My WhatsApp number is 5565458888"' value={draft.alternateContact} onChange={(event) => setDraft({ ...draft, alternateContact: event.target.value })} />
+                <input className="input" required placeholder="Nationality" value={draft.nationality} onChange={(event) => setDraft({ ...draft, nationality: event.target.value })} />
+                <input className="input" required placeholder="Country where you live" value={draft.country} onChange={(event) => setDraft({ ...draft, country: event.target.value })} />
+                <input className="input" required placeholder="City where you live" value={draft.city} onChange={(event) => setDraft({ ...draft, city: event.target.value })} />
+                <textarea className="input connectTextarea" required placeholder="Prior experience with LST" value={draft.lstExperience} onChange={(event) => setDraft({ ...draft, lstExperience: event.target.value })} />
+                <div>
+                  <div className="connectLabel">Days available</div>
+                  <div className="connectDays">
+                    {DAY_OPTIONS.map((day, index) => {
+                      const on = draft.availableDays.includes(index);
+                      return (
+                        <button key={day} type="button" className={on ? "connectDay connectDayOn" : "connectDay"} onClick={() => setDraft({ ...draft, availableDays: on ? draft.availableDays.filter((item) => item !== index) : [...draft.availableDays, index].sort() })}>
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <textarea className="input connectTextarea" required placeholder="Three sentences in English: why they want to participate" value={draft.englishSample} onChange={(event) => setDraft({ ...draft, englishSample: event.target.value })} />
+                <div className="connectActions">
+                  <button type="button" className="btn" onClick={() => setAddStep("choose")}>Back</button>
+                  <button type="submit" className="btn btnPrimary">Save</button>
+                </div>
+              </form>
             ) : (
               <form className="connectForm" onSubmit={onAdd}>
                 <input className="input" required placeholder="Full name" value={draft.fullName} onChange={(event) => setDraft({ ...draft, fullName: event.target.value })} />
