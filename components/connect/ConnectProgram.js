@@ -104,7 +104,7 @@ export default function ConnectProgram() {
     async function load() {
       const nextSession = await requireSession(router);
       if (cancelled || !nextSession) return;
-      if (!isManagerRole(nextSession.permissionRole || nextSession.role)) {
+      if (!isManagerRole(nextSession.role)) {
         router.replace("/trips");
         return;
       }

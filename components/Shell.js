@@ -161,6 +161,7 @@ export default function Shell({ children }) {
 
   const sessionRole = session?.permissionRole || session?.role;
   const canManageTrips = isManagerRole(sessionRole);
+  const canViewConnect = isManagerRole(session?.role);
   const canViewTraining = canViewTrainingCenter(sessionRole);
   const isAdminUser = session?.actualRole === ROLE_ADMIN;
 
@@ -254,7 +255,7 @@ export default function Shell({ children }) {
     canManageTrips
       ? { href: "/recruiting", label: "Recruiting", active: path === "/recruiting", icon: "recruiting" }
       : null,
-    canManageTrips
+    canViewConnect
       ? { href: "/connect", label: "Connect Program", active: path === "/connect", icon: "connect" }
       : null,
     canViewTraining
