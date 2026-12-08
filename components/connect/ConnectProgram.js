@@ -1,17 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import Spinner from "@/components/Spinner";
 import { showToast } from "@/components/Toast";
 import { requireSession } from "@/lib/auth";
-import { formatAvailability, formatDayList, isValidTimeZone } from "@/lib/connectMatch";
+import { formatAvailability, formatDayList, isValidTimeZone, scorePair } from "@/lib/connectMatch";
 import {
   addApplicant,
   confirmMatch,
   loadConnectState,
+  openMatchFor,
   rejectSuggestion,
   saveConnectState,
-  saveSuggestion,
-  suggestionRows,
   updateApplicant,
   updateMatchStatus,
 } from "@/lib/connectStore";
@@ -89,103 +88,88 @@ function availabilityLabel(person) {
   return formatAvailability(person?.availability);
 }
 
-function pendingCards(state) {
-  const waiting = state.applicants.filter((item) => (
-    item.applicantType === "worker" && (item.status === "awaiting_match" || item.status === "new")
+function waitingPeople(state, applicantType) {
+  return state.applicants.filter((item) => (
+    item.applicantType === applicantType
+    && (item.status === "awaiting_match" || item.status === "new")
+    && !openMatchFor(state, item.id)
   ));
-  const cards = [];
-  for (const worker of waiting) {
-    for (const row of suggestionRows(state, worker.id)) {
-      if (row.openMatch || row.decision === "saved") continue;
-      cards.push({ worker, ...row });
-    }
-  }
-  cards.sort((a, b) => b.score - a.score || a.worker.fullName.localeCompare(b.worker.fullName));
-  return cards;
 }
 
-function SwipeCard({ card, onPass, onConfirm }) {
-  const [x, setX] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const startX = useRef(null);
-  const xRef = useRef(0);
-  const decided = useRef(false);
+function readerSuggestions(state, reader) {
+  return waitingPeople(state, "worker")
+    .map((worker) => {
+      const decision = state.decisions.find((item) => item.workerId === worker.id && item.readerId === reader.id);
+      if (decision && (decision.status === "rejected" || decision.status === "confirmed")) return null;
+      const scored = scorePair(worker, reader);
+      if (!scored.suggested) return null;
+      return { worker, reader, ...scored };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score || a.worker.fullName.localeCompare(b.worker.fullName));
+}
+
+function pendingCards(state) {
+  return waitingPeople(state, "reader")
+    .map((reader) => readerSuggestions(state, reader)[0])
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score || a.reader.fullName.localeCompare(b.reader.fullName));
+}
+
+function initials(name) {
+  return String(name || "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("");
+}
+
+function PersonSide({ role, person, when }) {
+  const kind = role === "Worker" ? "Worker" : "Reader";
+  return (
+    <div className={`connectPerson connectPerson${kind}`}>
+      <div className="connectAvatar" aria-hidden="true">{initials(person.fullName)}</div>
+      <div className="connectPersonBody">
+        <span className="connectRole">{role}</span>
+        <strong>{person.fullName}</strong>
+        <span className="connectMeta">{locationOf(person) || "Location not set"}</span>
+        <span className="connectMeta">{when}</span>
+      </div>
+    </div>
+  );
+}
+
+function PairCard({ card, onMatch, onRematch }) {
   const slot = card.windows[0];
-
-  function finish(direction) {
-    if (decided.current) return;
-    decided.current = true;
-    setDragging(false);
-    const next = direction === "confirm" ? 560 : -560;
-    xRef.current = next;
-    setX(next);
-    setTimeout(() => {
-      if (direction === "confirm") onConfirm();
-      else onPass();
-    }, 180);
-  }
-
-  function onPointerDown(event) {
-    if (decided.current) return;
-    startX.current = event.clientX;
-    setDragging(true);
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-
-  function onPointerMove(event) {
-    if (startX.current == null || decided.current) return;
-    const next = event.clientX - startX.current;
-    xRef.current = next;
-    setX(next);
-  }
-
-  function onPointerUp() {
-    if (startX.current == null || decided.current) return;
-    const delta = xRef.current;
-    startX.current = null;
-    if (delta > 110) finish("confirm");
-    else if (delta < -110) finish("pass");
-    else {
-      setDragging(false);
-      setX(0);
-    }
-  }
-
-  const lean = x > 40 ? "connectCardYes" : x < -40 ? "connectCardNo" : "";
+  const days = card.sharedDays || [];
 
   return (
-    <article
-      className={`connectCard ${lean}`}
-      style={{
-        transform: `translateX(${x}px) rotate(${x / 22}deg)`,
-        transition: dragging ? "none" : "transform .2s ease",
-      }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-    >
-      <div className="connectStamp connectStampYes" style={{ opacity: Math.min(1, Math.max(0, x / 120)) }}>Confirm</div>
-      <div className="connectStamp connectStampNo" style={{ opacity: Math.min(1, Math.max(0, -x / 120)) }}>Pass</div>
-      <div className="connectCardTop">
-        <span>{card.score}% match</span>
-        <span>{card.weeklyMinutes ? `${card.weeklyMinutes} min overlap` : `${(card.sharedDays || []).length} shared ${(card.sharedDays || []).length === 1 ? "day" : "days"}`}</span>
+    <article className="connectPairCard">
+      <div className="connectPairPeople">
+        <PersonSide
+          role="Worker"
+          person={card.worker}
+          when={slot ? slot.workerLabel : availabilityLabel(card.worker)}
+        />
+        <div className="connectPairScore">{card.score}%</div>
+        <PersonSide
+          role="Reader"
+          person={card.reader}
+          when={slot ? slot.readerLabel : formatDayList(days) || availabilityLabel(card.reader)}
+        />
       </div>
-      <div className="connectPair">
-        <div>
-          <div className="small">Worker</div>
-          <strong>{card.worker.fullName}</strong>
-          <div>{locationOf(card.worker)}</div>
-          <div className="connectWhen">{slot ? slot.workerLabel : availabilityLabel(card.worker)}</div>
+      {days.length ? (
+        <div className="connectShared">
+          {days.map((day) => (
+            <span key={day} className="connectDayChip">{DAY_OPTIONS[day]?.slice(0, 3)}</span>
+          ))}
         </div>
-        <div>
-          <div className="small">Reader</div>
-          <strong>{card.reader.fullName}</strong>
-          <div>{locationOf(card.reader)}</div>
-          <div className="connectWhen">{slot ? slot.readerLabel : formatDayList(card.sharedDays) || availabilityLabel(card.reader)}</div>
-        </div>
+      ) : null}
+      <div className="connectPairActions">
+        <button type="button" className="btn" onClick={onRematch}>Rematch</button>
+        <button type="button" className="btn btnPrimary" onClick={onMatch}>Match</button>
       </div>
-      <p className="connectWhy">{card.reasons[0]}</p>
     </article>
   );
 }
@@ -233,10 +217,6 @@ export default function ConnectProgram() {
   }, [selected]);
 
   const deck = useMemo(() => (state ? pendingCards(state) : []), [state]);
-  const savedCount = useMemo(() => {
-    if (!state) return 0;
-    return state.decisions.filter((item) => item.status === "saved").length;
-  }, [state]);
 
   if (loading || !state) {
     return (
@@ -254,7 +234,6 @@ export default function ConnectProgram() {
     const haystack = `${item.fullName} ${item.email} ${item.city} ${item.country} ${item.preferredLanguage}`.toLowerCase();
     return haystack.includes(query.trim().toLowerCase());
   });
-  const current = deck[0] || null;
   const addTitle = addStep === "worker" ? "Add Connect Worker" : addStep === "reader" ? "Add Connect Reader" : "Add";
 
   function applyResult(result, success) {
@@ -285,20 +264,17 @@ export default function ConnectProgram() {
     closeAdd();
   }
 
-  function passCurrent() {
-    if (!current) return;
-    setState(rejectSuggestion(state, current.worker.id, current.reader.id));
+  function matchPair(card) {
+    applyResult(confirmMatch(state, card.worker.id, card.reader.id, actorName), `${card.worker.fullName} matched with ${card.reader.fullName}`);
   }
 
-  function confirmCurrent() {
-    if (!current) return;
-    applyResult(confirmMatch(state, current.worker.id, current.reader.id, actorName), "Match confirmed");
-  }
-
-  function saveCurrent() {
-    if (!current) return;
-    setState(saveSuggestion(state, current.worker.id, current.reader.id));
-    showToast("Saved for later", "success");
+  function rematchPair(card) {
+    const next = readerSuggestions(state, card.reader).filter((row) => row.worker.id !== card.worker.id);
+    setState(rejectSuggestion(state, card.worker.id, card.reader.id));
+    showToast(
+      next.length ? `Showing another worker for ${card.reader.fullName}` : `No other worker shares a day with ${card.reader.fullName}`,
+      next.length ? "success" : "error",
+    );
   }
 
   return (
@@ -320,29 +296,18 @@ export default function ConnectProgram() {
       </div>
 
       {view === "pending" ? (
-        <section className="connectStage">
-          {current ? (
-            <>
-              <div className="connectDeck">
-                {deck[1] ? <div className="connectCard connectCardBack" aria-hidden="true" /> : null}
-                <SwipeCard
-                  key={`${current.worker.id}-${current.reader.id}`}
-                  card={current}
-                  onPass={passCurrent}
-                  onConfirm={confirmCurrent}
-                />
-              </div>
-              <div className="connectSwipeActions">
-                <button type="button" className="connectRound connectRoundNo" onClick={passCurrent} aria-label="Pass">Pass</button>
-                <button type="button" className="btn" onClick={saveCurrent}>Save</button>
-                <button type="button" className="connectRound connectRoundYes" onClick={confirmCurrent} aria-label="Confirm match">Confirm</button>
-              </div>
-              <p className="small connectHint">Swipe left to pass, right to confirm. {savedCount ? `${savedCount} saved for later.` : "Nothing is official until you confirm."}</p>
-            </>
-          ) : (
+        <section className="connectList">
+          {deck.length ? deck.map((card) => (
+            <PairCard
+              key={card.reader.id}
+              card={card}
+              onMatch={() => matchPair(card)}
+              onRematch={() => rematchPair(card)}
+            />
+          )) : (
             <div className="card pad connectEmpty">
               <h2 className="connectHeading">No pending matches</h2>
-              <p className="small" style={{ marginBottom: 0 }}>New suggestions show up here when a worker and a reader share a time.</p>
+              <p className="small" style={{ marginBottom: 0 }}>A card shows up when a reader and a worker share a day.</p>
             </div>
           )}
         </section>
